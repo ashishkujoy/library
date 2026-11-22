@@ -4,7 +4,7 @@ import AppShell from '../../components/AppShell';
 import { getSession } from './lib/session';
 import Login from '../../components/Login';
 import { lexend } from './lib/fonts';
-
+import { SpeedInsights } from "@vercel/speed-insights/next"
 
 export const metadata: Metadata = {
   title: "Library",
@@ -24,6 +24,7 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body className={`${lexend.className} ${lexend.variable}`}>
+        <SpeedInsights />
         {
           !session ? <Login /> : (
             <AppShell user={{ name: session.user?.name, email: session.user?.email, isAdmin: !!session.user?.isAdmin }}>
