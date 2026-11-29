@@ -303,6 +303,51 @@ describe("checkBookCopyAvailability", () => {
 });
 
 
+describe("QR codes stored without the label's title", () => {
+    // Labels encode "<uuid>||<title>"; some imported copies store only "<uuid>".
+    const UUID = "a5d40999-d4c8-4ba2-9fe9-da3f14a5bca5";
+    const LABEL = `${UUID}||Let's Talk Mutual Funds`;
+
+    it("borrows and returns a copy stored as the bare UUID when the full label is scanned", async () => {
+        const b = await insertBook({ title: "Let's Talk Mutual Funds", copies: [UUID] });
+        const u = await insertUser();
+        expect(await checkBookCopyAvailability(LABEL)).toEqual({ available: true });
+        expect((await borrowBook(u.id, LABEL)).success).toBe(true);
+        expect(await copyBorrowed(UUID)).toBe(true);
+        expect(await checkBookCopyAvailability(LABEL)).toEqual({ available: false });
+        expect((await returnBook(u.id, LABEL)).success).toBe(true);
+        expect(await copyBorrowed(UUID)).toBe(false);
+        expect(await bookCounts(b.id)).toEqual({ count: 1, borrowed: 0 });
+    });
+
+    it("prefers the copy whose code matches the scan exactly", async () => {
+        const bare = await insertBook({ title: "Bare", copies: [UUID] });
+        const full = await insertBook({ title: "Full", copies: [LABEL] });
+        const u = await insertUser();
+        expect(await borrowBook(u.id, LABEL)).toMatchObject({ success: true, message: 'Successfully borrowed "Full"' });
+        expect(await copyBorrowed(LABEL)).toBe(true);
+        expect(await copyBorrowed(UUID)).toBe(false);
+        expect((await returnBook(u.id, LABEL)).book?.id).toBe(full.id);
+        expect(bare.id).not.toBe(full.id);
+    });
+
+    it("does not match a copy by its title or by a different UUID", async () => {
+        await insertBook({ copies: [UUID] });
+        const u = await insertUser();
+        expect(await borrowBook(u.id, "||Let's Talk Mutual Funds")).toEqual({ success: false, message: "Book copy not found" });
+        expect(await borrowBook(u.id, "b22d5be9-a12a-4f26-90eb-c83248ad5dfe||Let's Talk Mutual Funds"))
+            .toEqual({ success: false, message: "Book copy not found" });
+        expect(await returnBook(u.id, "other||x")).toEqual({ success: false, message: "Book copy not found" });
+        expect(await checkBookCopyAvailability("other||x")).toEqual({ available: false });
+    });
+
+    it("does not let a bare-UUID scan match a copy stored with its title", async () => {
+        await insertBook({ copies: [LABEL] });
+        const u = await insertUser();
+        expect(await borrowBook(u.id, UUID)).toEqual({ success: false, message: "Book copy not found" });
+    });
+});
+
 describe("transactions", () => {
     describe("borrowBook", () => {
         it("runs as one transaction: BEGIN, lock the copy, insert, COMMIT", async () => {

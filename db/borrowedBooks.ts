@@ -47,6 +47,10 @@ export const getReturnedBooks = async (userId: number): Promise<ReturnedBook[]> 
     }));
 }
 
+// Copy lookup by scanned QR code. Labels encode "<uuid>||<title>", but some copies were imported with
+// only the "<uuid>" part stored. So a scan matches the copy whose code is the full value or, failing
+// that, the part before "||". The UUID is unique on its own, and an exact match always wins.
+
 export const checkBookCopyAvailability = async (qrCode: string): Promise<{ available: boolean; }> => {
     const sql = neon(`${process.env.DATABASE_URL}`);
 
@@ -54,7 +58,8 @@ export const checkBookCopyAvailability = async (qrCode: string): Promise<{ avail
         const result = await sql`
             SELECT bc.borrowed
             FROM book_copies bc
-            WHERE bc.qr_code = ${qrCode}
+            WHERE bc.qr_code IN (${qrCode}, split_part(${qrCode}, '||', 1))
+            ORDER BY bc.qr_code = ${qrCode} DESC
             LIMIT 1
         `;
 
@@ -86,7 +91,9 @@ export const borrowBook = async (userId: number, qrCode: string): Promise<Borrow
             SELECT bc.id, bc.book_id, bc.borrowed, b.title 
             FROM book_copies bc
             JOIN books b ON bc.book_id = b.id
-            WHERE bc.qr_code = $1
+            WHERE bc.qr_code IN ($1, split_part($1, '||', 1))
+            ORDER BY bc.qr_code = $1 DESC
+            LIMIT 1
             FOR UPDATE OF bc
         `, [qrCode]);
 
@@ -154,7 +161,8 @@ export const returnBook = async (userId: number, barcode: string): Promise<Retur
         const copyResult = await client.query(`
             SELECT id, book_id, borrowed 
             FROM book_copies 
-            WHERE qr_code = $1
+            WHERE qr_code IN ($1, split_part($1, '||', 1))
+            ORDER BY qr_code = $1 DESC
             LIMIT 1
             FOR UPDATE
         `, [barcode]);
