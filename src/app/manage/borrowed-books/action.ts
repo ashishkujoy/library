@@ -13,6 +13,7 @@ const requireAdmin = async () => {
     if (!user || !user.isAdmin) {
         throw new Error('Access denied: administrators only');
     }
+    return user;
 };
 
 export const getAllBorrowedBooks = async (): Promise<BorrowedBookWithUser[]> => {
@@ -53,8 +54,9 @@ export const getAllBorrowedBooks = async (): Promise<BorrowedBookWithUser[]> => 
 export const forceReturnBook = async (
     borrowedBookId: number
 ): Promise<{ success: boolean; message: string }> => {
+    let admin;
     try {
-        await requireAdmin();
+        admin = await requireAdmin();
     } catch {
         return { success: false, message: 'Only administrators can return books for others' };
     }
@@ -64,13 +66,16 @@ export const forceReturnBook = async (
     try {
         await client.query('BEGIN');
 
-        // Mark the borrow record as returned (preserve existing returned_at if already set)
+        // Mark the borrow record as returned. A loan that is already returned keeps its original
+        // return time and return details (the right-hand sides read the row's old values).
         const updated = await client.query(`
             UPDATE borrowed_books
-            SET returned_at = COALESCE(returned_at, CURRENT_TIMESTAMP)
+            SET returned_at = COALESCE(returned_at, CURRENT_TIMESTAMP),
+                returned_by = CASE WHEN returned_at IS NULL THEN $2 ELSE returned_by END,
+                return_method = CASE WHEN returned_at IS NULL THEN 'admin' ELSE return_method END
             WHERE id = $1
             RETURNING id
-        `, [borrowedBookId]);
+        `, [borrowedBookId, admin.id]);
 
         if (updated.rows.length === 0) {
             await client.query('ROLLBACK');

@@ -34,6 +34,10 @@ export const borrowedBooks = pgTable("borrowed_books", {
 	userId: integer("user_id").notNull(),
 	borrowedAt: timestamp("borrowed_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`),
 	returnedAt: timestamp("returned_at", { withTimezone: true, mode: 'string' }),
+	// Who closed the loan and how: 'scan' (the borrower scanned the copy) or 'admin' (returned from
+	// the admin page). Both are null for loans returned before these columns existed.
+	returnedBy: integer("returned_by"),
+	returnMethod: text("return_method"),
 }, (table) => [
 	index("idx_borrowed_books_book_copy_id").using("btree", table.bookCopyId.asc().nullsLast()),
 	index("idx_borrowed_books_user_borrowed").using("btree", table.userId.asc().nullsLast(), table.borrowedAt.asc().nullsLast()).where(sql`(returned_at IS NULL)`),
@@ -51,6 +55,14 @@ export const borrowedBooks = pgTable("borrowed_books", {
 			foreignColumns: [libraryUsers.id],
 			name: "borrowed_books_user_id_fkey"
 		}).onDelete("restrict"),
+	foreignKey({
+			columns: [table.returnedBy],
+			foreignColumns: [libraryUsers.id],
+			name: "borrowed_books_returned_by_fkey"
+		}).onDelete("set null"),
+	check("borrowed_books_return_method_check", sql`return_method IN ('scan', 'admin')`),
+	// An open loan has no return details.
+	check("borrowed_books_return_details_check", sql`returned_at IS NOT NULL OR (returned_by IS NULL AND return_method IS NULL)`),
 ]);
 
 export const libraryUsers = pgTable("library_users", {

@@ -133,6 +133,14 @@ describe("returnBook", () => {
         expect(loan.returned_at).toBeInstanceOf(Date);
     });
 
+    it("records that the borrower returned it by scanning", async () => {
+        const { u, qr } = await borrowed();
+        await returnBook(u.id, qr);
+        expect(await q(`SELECT returned_by, return_method FROM borrowed_books`)).toEqual([
+            { returned_by: u.id, return_method: "scan" },
+        ]);
+    });
+
     it("rejects an unknown code", async () => {
         const u = await insertUser();
         expect(await returnBook(u.id, "nope")).toEqual({ success: false, message: "Book copy not found" });

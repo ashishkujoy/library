@@ -176,7 +176,7 @@ export const returnBook = async (userId: number, barcode: string): Promise<Retur
         // success to someone who had returned the copy earlier while another person now held it.)
         const updateBorrowedResult = await client.query(`
             UPDATE borrowed_books
-            SET returned_at = CURRENT_TIMESTAMP
+            SET returned_at = CURRENT_TIMESTAMP, returned_by = $2, return_method = 'scan'
             WHERE book_copy_id = $1 AND user_id = $2 AND returned_at IS NULL
             RETURNING id
         `, [bookCopy.id, userId]);

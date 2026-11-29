@@ -116,6 +116,25 @@ describe("forceReturnBook", () => {
         expect((await q(`SELECT returned_at FROM borrowed_books`))[0].returned_at.toISOString()).toBe("2026-01-02T03:04:05.000Z");
     });
 
+    it("records which admin returned the loan", async () => {
+        const { admin, loan } = await setup();
+        signedInAs("boss@x.com");
+        await forceReturnBook(loan);
+        expect(await q(`SELECT returned_by, return_method FROM borrowed_books`)).toEqual([
+            { returned_by: admin.id, return_method: "admin" },
+        ]);
+    });
+
+    it("keeps who returned it when the loan was already returned by scanning", async () => {
+        const { member, loan } = await setup();
+        await q(`UPDATE borrowed_books SET returned_at = now(), returned_by = $2, return_method = 'scan' WHERE id = $1`, [loan, member.id]);
+        signedInAs("boss@x.com");
+        await forceReturnBook(loan);
+        expect(await q(`SELECT returned_by, return_method FROM borrowed_books`)).toEqual([
+            { returned_by: member.id, return_method: "scan" },
+        ]);
+    });
+
     it("only closes the one loan", async () => {
         const { member, loan } = await setup();
         const other = await insertBook({ title: "Emma" });
