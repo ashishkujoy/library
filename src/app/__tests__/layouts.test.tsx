@@ -15,6 +15,7 @@ vi.mock("../../../components/Login", () => ({ default: function Login() { return
 vi.mock("../../../components/AppShell", () => ({ default: function AppShell() { return null; } }));
 vi.mock("../manage/users/UsersManager", () => ({ default: function UsersManager() { return null; } }));
 vi.mock("@/components/manage/BackLink", () => ({ default: function BackLink() { return null; } }));
+vi.mock("@vercel/speed-insights/next", () => ({ SpeedInsights: function SpeedInsights() { return null; } }));
 
 import RootLayout from "../layout";
 import ManagementLayout from "../manage/layout";
@@ -22,15 +23,23 @@ import UsersPage from "../manage/users/page";
 import { requireAdminPage } from "../lib/admin";
 import Login from "../../../components/Login";
 import AppShell from "../../../components/AppShell";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 
 type El = React.ReactElement<{ children?: React.ReactNode; className?: string; user?: unknown }>;
 
-/** The element rendered inside <body>. */
-const bodyContent = async (session: unknown) => {
+/** The elements rendered inside <body>. */
+const bodyChildren = async (session: unknown) => {
     m.getServerSession.mockResolvedValue(session);
     const html = (await RootLayout({ children: React.createElement("p", null, "page") })) as El;
     const body = html.props.children as El;
-    return body.props.children as El;
+    return React.Children.toArray(body.props.children) as El[];
+};
+
+/** The app content inside <body>: everything except the Speed Insights tracker. */
+const bodyContent = async (session: unknown) => {
+    const content = (await bodyChildren(session)).filter(c => c.type !== SpeedInsights);
+    expect(content).toHaveLength(1);
+    return content[0];
 };
 
 const as = (who: "anonymous" | "member" | "admin") => {
@@ -42,6 +51,14 @@ const as = (who: "anonymous" | "member" | "admin") => {
 beforeEach(() => vi.clearAllMocks());
 
 describe("RootLayout", () => {
+    it.each([
+        ["without a session", null],
+        ["for a signed-in user", { user: { name: "Mia", email: "mia@x.com" } }],
+    ])("includes Vercel Speed Insights %s", async (_n, session) => {
+        const children = await bodyChildren(session);
+        expect(children.filter(c => c.type === SpeedInsights)).toHaveLength(1);
+    });
+
     it("shows the sign-in screen, and none of the app, without a session", async () => {
         const content = await bodyContent(null);
         expect(content.type).toBe(Login);
