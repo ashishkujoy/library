@@ -1,9 +1,8 @@
-import { neon, NeonQueryFunction } from '@neondatabase/serverless';
+import '@/app/lib/neon-local';
+import { neon } from '@neondatabase/serverless';
 import { pool } from '../src/app/lib/db';
-import { BorrowedBook } from '../types/BorrowedBook';
-import { BookCopy } from '../types/Book';
-
-type SQL = NeonQueryFunction<false, false>;
+import { BorrowedBook, ReturnedBook } from '../types/BorrowedBook';
+import { ReturnedBookInfo } from '../types/Book';
 
 export const getBorrowedBooks = async (userId: number): Promise<BorrowedBook[]> => {
     const sql = neon(`${process.env.DATABASE_URL}`);
@@ -24,6 +23,30 @@ export const getBorrowedBooks = async (userId: number): Promise<BorrowedBook[]> 
     }));
 }
 
+export const getReturnedBooks = async (userId: number): Promise<ReturnedBook[]> => {
+    const sql = neon(`${process.env.DATABASE_URL}`);
+
+    // The rating belongs to the book, so every loan of the same book shows the same rating.
+    const rows = await sql`SELECT bb.id, b.id AS book_id, b.title, b.authors, bb.borrowed_at, bb.returned_at, br.rating
+        FROM borrowed_books bb
+        JOIN book_copies bc ON bb.book_copy_id = bc.id
+        JOIN books b ON bc.book_id = b.id
+        LEFT JOIN book_ratings br ON br.user_id = bb.user_id AND br.book_id = b.id
+        WHERE bb.user_id = ${userId} AND bb.returned_at IS NOT NULL
+        ORDER BY bb.returned_at DESC;
+    `;
+
+    return rows.map(row => ({
+        id: row.id,
+        bookId: row.book_id,
+        title: row.title,
+        authors: row.authors,
+        borrowedDate: new Date(row.borrowed_at).toISOString(),
+        returnedDate: new Date(row.returned_at).toISOString(),
+        rating: row.rating ?? null,
+    }));
+}
+
 export const checkBookCopyAvailability = async (qrCode: string): Promise<{ available: boolean; }> => {
     const sql = neon(`${process.env.DATABASE_URL}`);
 
@@ -35,13 +58,11 @@ export const checkBookCopyAvailability = async (qrCode: string): Promise<{ avail
             LIMIT 1
         `;
 
-        if (result.length === 0) {
-            return { available: false };
-        }
-
-        const bookCopy = result[0];
-        return { available: !bookCopy.borrowed };
+        // No row means an unknown code, which is never available.
+        const copy = result[0];
+        return { available: !!copy && !copy.borrowed };
     } catch (error) {
+        // Stryker disable next-line all: logging only
         console.error('Error checking book copy availability:', error);
         return { available: false };
     }
@@ -66,6 +87,7 @@ export const borrowBook = async (userId: number, qrCode: string): Promise<Borrow
             FROM book_copies bc
             JOIN books b ON bc.book_id = b.id
             WHERE bc.qr_code = $1
+            FOR UPDATE OF bc
         `, [qrCode]);
 
         if (copyResult.rows.length === 0) {
@@ -89,19 +111,7 @@ export const borrowBook = async (userId: number, qrCode: string): Promise<Borrow
 
         const borrowedBookId = borrowResult.rows[0].id;
 
-        // 3. Update book_copies table to mark as borrowed
-        await client.query(`
-            UPDATE book_copies 
-            SET borrowed = TRUE 
-            WHERE id = $1
-        `, [bookCopy.id]);
-
-        // 4. Update books table to increment borrowed_count
-        await client.query(`
-            UPDATE books 
-            SET borrowed_count = borrowed_count + 1 
-            WHERE id = $1
-        `, [bookCopy.book_id]);
+        // book_copies.borrowed (and books.borrowed_count) are maintained by triggers on borrowed_books.
 
         // Commit transaction
         await client.query('COMMIT');
@@ -115,6 +125,7 @@ export const borrowBook = async (userId: number, qrCode: string): Promise<Borrow
     } catch (error) {
         // Rollback transaction on error
         await client.query('ROLLBACK');
+        // Stryker disable next-line all: logging only
         console.error('Error borrowing book:', error);
         return {
             success: false,
@@ -126,23 +137,14 @@ export const borrowBook = async (userId: number, qrCode: string): Promise<Borrow
     }
 };
 
-const getBookCopyByQRCode = async (sql: SQL, qrCode: string): Promise<BookCopy | null> => {
-    const result = await sql`
-        SELECT id, book_id, borrowed FROM book_copies WHERE qr_code = ${qrCode} LIMIT 1;
-    `;
-    if (result.length === 0) {
-        return null;
-    }
-    const row = result[0];
-    return {
-        id: row.id,
-        bookId: row.book_id,
-        qrCode: qrCode,
-        borrowed: row.borrowed
-    }
+type ReturnBookResponse = {
+    success: boolean;
+    message: string;
+    /** On success: the returned book and the reader's existing rating of it, for the rating prompt. */
+    book?: ReturnedBookInfo;
 }
 
-export const returnBook = async (userId: number, barcode: string): Promise<{ success: boolean; message: string }> => {
+export const returnBook = async (userId: number, barcode: string): Promise<ReturnBookResponse> => {
     const client = await pool.connect();
 
     try {
@@ -154,6 +156,7 @@ export const returnBook = async (userId: number, barcode: string): Promise<{ suc
             FROM book_copies 
             WHERE qr_code = $1
             LIMIT 1
+            FOR UPDATE
         `, [barcode]);
 
         if (copyResult.rows.length === 0) {
@@ -169,9 +172,11 @@ export const returnBook = async (userId: number, barcode: string): Promise<{ suc
         }
 
         // 2. Update borrowed_books table
+        // Only the user's open loan can be closed. (Matching an already-returned loan used to report
+        // success to someone who had returned the copy earlier while another person now held it.)
         const updateBorrowedResult = await client.query(`
             UPDATE borrowed_books
-            SET returned_at = CURRENT_TIMESTAMP
+            SET returned_at = CURRENT_TIMESTAMP, returned_by = $2, return_method = 'scan'
             WHERE book_copy_id = $1 AND user_id = $2 AND returned_at IS NULL
             RETURNING id
         `, [bookCopy.id, userId]);
@@ -181,25 +186,26 @@ export const returnBook = async (userId: number, barcode: string): Promise<{ suc
             return { success: false, message: 'You have not borrowed this book' };
         }
 
-        // 3. Update book_copies table
-        await client.query(`
-            UPDATE book_copies 
-            SET borrowed = FALSE 
-            WHERE id = $1
-        `, [bookCopy.id]);
+        // book_copies.borrowed (and books.borrowed_count) are maintained by triggers on borrowed_books.
 
-        // 4. Update books table
-        await client.query(`
-            UPDATE books 
-            SET borrowed_count = borrowed_count - 1 
-            WHERE id = $1
-        `, [bookCopy.book_id]);
+        const bookResult = await client.query(`
+            SELECT b.id, b.title, b.authors, br.rating
+            FROM books b
+            LEFT JOIN book_ratings br ON br.book_id = b.id AND br.user_id = $2
+            WHERE b.id = $1
+        `, [bookCopy.book_id, userId]);
+        const row = bookResult.rows[0];
 
         await client.query('COMMIT');
-        return { success: true, message: 'Book returned successfully' };
+        return {
+            success: true,
+            message: 'Book returned successfully',
+            book: { id: row.id, title: row.title, authors: row.authors, myRating: row.rating ?? null },
+        };
 
     } catch (error) {
         await client.query('ROLLBACK');
+        // Stryker disable next-line all: logging only
         console.error('Error returning book:', error);
         return { success: false, message: 'Failed to return book. Please try again.' };
     } finally {

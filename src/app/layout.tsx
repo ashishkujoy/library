@@ -1,22 +1,14 @@
-import { Roboto } from 'next/font/google'
 import type { Metadata } from "next";
 import "./globals.css";
-import AppHeader from '../../components/AppHeader';
-import { getServerSession } from "next-auth";
-import { authOptions } from './lib/auth';
+import AppShell from '../../components/AppShell';
+import { getSession } from './lib/session';
 import Login from '../../components/Login';
-import SessionProviderWrapper from "./SessionProviderWrapper";
-
-
-const roboto = Roboto({
-  subsets: ['latin'],
-  weight: ['400', '700'],
-});
+import { lexend } from './lib/fonts';
+import { SpeedInsights } from "@vercel/speed-insights/next"
 
 export const metadata: Metadata = {
   title: "Library",
   manifest: "/manifest.json",
-  icons: { apple: "/icon.png" },
 };
 
 export const viewport = {
@@ -28,17 +20,17 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = await getServerSession(authOptions);
+  const session = await getSession();
   return (
     <html lang="en">
-      <body className={`${roboto.className}`}>
+      <body className={`${lexend.className} ${lexend.variable}`}>
+        <SpeedInsights />
         {
-          !session ? <Login /> : <div className='app-container'>
-            <AppHeader />
-            <SessionProviderWrapper>
-              <div className='app-child'>{children}</div>
-            </SessionProviderWrapper>
-          </div>
+          !session ? <Login /> : (
+            <AppShell user={{ name: session.user?.name, email: session.user?.email, isAdmin: !!session.user?.isAdmin }}>
+              {children}
+            </AppShell>
+          )
         }
       </body>
     </html>

@@ -21,7 +21,8 @@ const ScannerControls = (props: { onCancel: () => void }) => {
 
 type BarcodeScannerProps = {
     onResult: (result: string) => void;
-    onError: (error: Error) => void;
+    // The library's error type changed between versions (unknown in 2.5, IScannerError in 2.6).
+    onError: (error: unknown) => void;
     opened: boolean;
     onCancel: () => void;
 };
@@ -35,8 +36,11 @@ const BarcodeScanner = (props: BarcodeScannerProps) => {
             <ScannerControls onCancel={onCancel} />
             <div>
                 <Scanner
-                    onScan={(results) => onResult(results[0].rawValue)}
-                    onError={e => onError(e as Error)}
+                    onScan={(results) => {
+                        const value = results[0]?.rawValue;
+                        if (value) onResult(value);
+                    }}
+                    onError={onError}
                     formats={['ean_13', 'qr_code']}
                 />
             </div>

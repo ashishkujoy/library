@@ -1,66 +1,65 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo } from 'react';
+import { Star } from 'lucide-react';
 import { Book } from "@/types/Book";
-import BookCover from "./BookCover";
+import { MAX_RATING, readersLabel } from '../utils/ratings';
 
 type BookRowProps = {
     book: Book;
-    index: number;
 };
 
-const BookDetails = memo(({ book }: { book: Book }) => {
-    // Memoize expensive calculations
-    const { availableCount, borrowedClass, availableClass } = useMemo(() => {
-        const available = book.count - book.borrowedCount;
-        return {
-            availableCount: available,
-            borrowedClass: `book-stat book-stat-borrowed ${book.borrowedCount === 0 ? 'none' : ''}`,
-            availableClass: `book-stat book-stat-available ${available === 0 ? 'none' : ''}`
-        };
-    }, [book.count, book.borrowedCount]);
-
+/** Average rating beside the author: "★ 4.6 (18)", or "No ratings". */
+const AverageRating = ({ book }: BookRowProps) => {
+    // A list served from an older cache may not carry ratings yet: show nothing rather than "No ratings".
+    if (book.ratingCount === undefined) return null;
+    if (!book.ratingCount || book.ratingAverage === null) {
+        return (
+            <>
+                <span className="bk-avg is-none" aria-hidden="true"><span className="bk-avg-n">No ratings</span></span>
+                <span className="bk-sr">No ratings yet</span>
+            </>
+        );
+    }
+    const average = book.ratingAverage.toFixed(1);
     return (
-        <div className="book-row-details">
-            <h6 className="book-row-title">
-                {book.title}
-            </h6>
-
-            <p className="book-row-author">
-                by {book.authors}
-            </p>
-
-            <div className="book-row-stats">
-                <div className="book-stat book-stat-total">
-                    <span className="book-stat-label">Total:</span>
-                    <span>{book.count}</span>
-                </div>
-
-                <div className={borrowedClass}>
-                    <span className="book-stat-label">Borrowed:</span>
-                    <span>{book.borrowedCount}</span>
-                </div>
-
-                <div className={availableClass}>
-                    <span className="book-stat-label">Available:</span>
-                    <span>{availableCount}</span>
-                </div>
-            </div>
-        </div>
+        <>
+            <span className="bk-avg" aria-hidden="true">
+                <Star size={14} className="bk-avg-star" />
+                <span className="bk-avg-n">{average}</span>
+                <span className="bk-avg-c">({book.ratingCount})</span>
+            </span>
+            <span className="bk-sr">Rated {average} out of {MAX_RATING} by {readersLabel(book.ratingCount)}</span>
+        </>
     );
-});
+};
 
-BookDetails.displayName = 'BookDetails';
+const BookRow = memo(({ book }: BookRowProps) => {
+    const available = book.count - book.borrowedCount;
+    const none = available === 0;
 
-const BookRow = memo(({ book, index }: BookRowProps) => {
     return (
-        <div className="book-row">
-            <div className="book-row-cover">
-                <BookCover
-                    title={book.title}
-                    author={book.authors}
-                    index={index}
-                />
+        <div className="bk-row">
+            <div className="bk-ttl">
+                <div className="bk-t">{book.title}</div>
+                <div className="bk-sline">
+                    <div className="bk-a">{book.authors}</div>
+                    <AverageRating book={book} />
+                </div>
             </div>
-            <BookDetails book={book} />
+            <div className="bk-stat">
+                <span className="bk-lbl">Total</span>
+                <span className="bk-num">{book.count}</span>
+            </div>
+            <div className="bk-stat">
+                <span className="bk-lbl">Borrowed</span>
+                <span className="bk-num">{book.borrowedCount}</span>
+            </div>
+            <div className="bk-stat">
+                <span className="bk-lbl">Available</span>
+                <span className="bk-avail">
+                    <span className={`bk-num ${none ? 'bk-out' : 'bk-ok'}`}>{available}</span>
+                    {none && <span className="bk-tag">None left</span>}
+                </span>
+            </div>
         </div>
     );
 });

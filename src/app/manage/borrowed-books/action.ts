@@ -1,7 +1,23 @@
+"use server";
 import { BorrowedBookWithUser } from '@/types/BorrowedBook';
+import '@/app/lib/neon-local';
 import { neon } from '@neondatabase/serverless';
+import { pool } from '../../lib/db';
+import { revalidatePath } from 'next/cache';
+import { invalidateBooksCache } from '../../action';
+import { getLoggedInUser } from '../../../../db/user';
+
+// Server actions are callable directly over HTTP, so each one enforces admin access itself.
+const requireAdmin = async () => {
+    const user = await getLoggedInUser();
+    if (!user || !user.isAdmin) {
+        throw new Error('Access denied: administrators only');
+    }
+    return user;
+};
 
 export const getAllBorrowedBooks = async (): Promise<BorrowedBookWithUser[]> => {
+    await requireAdmin();
     const sql = neon(`${process.env.DATABASE_URL}`);
 
     // Optimized query with proper joins and indexes
@@ -34,3 +50,52 @@ export const getAllBorrowedBooks = async (): Promise<BorrowedBookWithUser[]> => 
         qrCode: row.qrCode
     }));
 }
+
+export const forceReturnBook = async (
+    borrowedBookId: number
+): Promise<{ success: boolean; message: string }> => {
+    let admin;
+    try {
+        admin = await requireAdmin();
+    } catch {
+        return { success: false, message: 'Only administrators can return books for others' };
+    }
+
+    const client = await pool.connect();
+
+    try {
+        await client.query('BEGIN');
+
+        // Mark the borrow record as returned. A loan that is already returned keeps its original
+        // return time and return details (the right-hand sides read the row's old values).
+        const updated = await client.query(`
+            UPDATE borrowed_books
+            SET returned_at = COALESCE(returned_at, CURRENT_TIMESTAMP),
+                returned_by = CASE WHEN returned_at IS NULL THEN $2 ELSE returned_by END,
+                return_method = CASE WHEN returned_at IS NULL THEN 'admin' ELSE return_method END
+            WHERE id = $1
+            RETURNING id
+        `, [borrowedBookId, admin.id]);
+
+        if (updated.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return { success: false, message: 'Borrow record not found' };
+        }
+
+        // book_copies.borrowed and books.borrowed_count are maintained by triggers on borrowed_books.
+
+        await client.query('COMMIT');
+
+        revalidatePath('/manage/borrowed-books');
+        await invalidateBooksCache();
+
+        return { success: true, message: 'Book marked as returned successfully' };
+    } catch (error) {
+        await client.query('ROLLBACK');
+        // Stryker disable next-line all: logging only
+        console.error('Error force returning book:', error);
+        return { success: false, message: 'Failed to mark book as returned' };
+    } finally {
+        client.release();
+    }
+};

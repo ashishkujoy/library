@@ -1,27 +1,25 @@
 "use client";
-import React, { useCallback, Suspense, useMemo } from 'react';
-import "../styles/BookRow.css";
+import React, { useCallback } from 'react';
+import { lexend } from '../src/app/lib/fonts';
+import "../styles/Books.css";
 import { Book } from '../types/Book';
 import Searchbar from './Searchbar';
-import { SearchLoadingState } from './SearchLoadingState';
-import AsyncSearchResults from './AsyncSearchResults';
+import { VirtualizedBookList } from './VirtualizedBookList';
 import BookListSkeleton from './BookListSkeleton';
-import { useBookSearch, useVirtualScroll } from '../hooks';
+import { useBookSearch } from '../hooks';
 
 interface BooksProps {
     books: Book[];
 }
 
-/**
- * Main Books component that handles book display, search, and virtualization
- * Optimized with memoization and Suspense boundaries for better performance
- */
+/** The catalogue: search box and a virtualised list of books that loads more as you scroll. */
 const Books: React.FC<BooksProps> = ({ books: initialBooks }) => {
     const {
         books,
         searchQuery,
         isSearching,
         loadingMore,
+        hasMore,
         setSearchQuery,
         performSearch,
         loadMore
@@ -29,55 +27,55 @@ const Books: React.FC<BooksProps> = ({ books: initialBooks }) => {
         initialBooks 
     });
 
-    const { lastScrollPosition, handleScroll } = useVirtualScroll();
-
     // Memoize expensive callback functions to prevent child re-renders
     const handleSearch = useCallback(() => {
         performSearch(searchQuery, false); // Force fresh search when explicitly requested
     }, [performSearch, searchQuery]);
 
     const handleEndReached = useCallback(async () => {
-        if (books.length > 0) {
+        if (hasMore && books.length > 0) {
             await loadMore(searchQuery, books[books.length - 1].id);
         }
-    }, [loadMore, searchQuery, books]);
+    }, [hasMore, loadMore, searchQuery, books]);
 
-    // Memoize props object to prevent unnecessary re-renders
-    const asyncSearchResultsProps = useMemo(() => ({
-        books,
-        isSearching,
-        searchQuery,
-        lastScrollPosition,
-        loadingMore,
-        onScroll: handleScroll,
-        onEndReached: handleEndReached
-    }), [
-        books,
-        isSearching,
-        searchQuery,
-        lastScrollPosition,
-        loadingMore,
-        handleScroll,
-        handleEndReached
-    ]);
+    const clearSearch = useCallback(() => setSearchQuery(''), [setSearchQuery]);
+    const noResults = !isSearching && books.length === 0;
 
     return (
-        <div>
+        <div className={`bk-page ${lexend.variable}`}>
+            <h1 className="bk-h1">Books</h1>
+            <p className="bk-sub">Browse everything in the library.</p>
             <Searchbar 
                 value={searchQuery} 
                 onChange={setSearchQuery} 
                 onSearch={handleSearch}
                 isLoading={isSearching}
             />
-            <div className='books-container'>
-                <SearchLoadingState 
-                    isSearching={isSearching} 
-                    hasBooks={books.length > 0} 
-                />
-                <Suspense fallback={<BookListSkeleton count={8} />}>
-                    <AsyncSearchResults {...asyncSearchResultsProps} />
-                </Suspense>
-            </div>
+            {noResults ? (
+                <div className="bk-empty">
+                    <p className="bk-empty-t">No books match your search</p>
+                    <p className="bk-empty-s">Try a different title or author.</p>
+                    <button className="bk-btn-outline" onClick={clearSearch}>Clear search</button>
+                </div>
+            ) : (
+                <div className="bk-table">
+                    <div className="bk-thead" aria-hidden="true">
+                        <span>Title and author</span><span>Total</span><span>Borrowed</span><span>Available</span>
+                    </div>
+                    <div className="bk-scroll">
+                        {/* A search that started from an empty list has nothing to show yet. */}
+                        {isSearching && books.length === 0 ? (
+                            <BookListSkeleton count={6} />
+                        ) : (
+                            <VirtualizedBookList
+                                books={books}
+                                loadingMore={loadingMore}
+                                onEndReached={handleEndReached}
+                            />
+                        )}
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

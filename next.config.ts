@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- next-pwa and the bundle analyzer are CommonJS */
 const withPWA = require("next-pwa");
 const withBundleAnalyzer = require('@next/bundle-analyzer')({
   enabled: process.env.ANALYZE === 'true',
@@ -8,6 +9,9 @@ const nextConfig = {
     dest: "public",
     register: true,
     skipWaiting: true,
+    // next-pwa precaches everything in public/. Keep the 5 MB walkthrough video out of that, so it
+    // downloads only when someone plays it. No runtimeCaching rule matches it either.
+    publicExcludes: ['!onboarding/**/*'],
     disable: process.env.NODE_ENV === "development",
     // Offline fallback configuration
     fallbacks: {
@@ -102,10 +106,15 @@ const nextConfig = {
     ]
   }),
   reactStrictMode: false,
+  // Self-contained server bundle, used by the Docker image.
+  output: 'standalone',
   // Bundle optimization settings
   experimental: {
     // Optimize package imports for better tree shaking
     optimizePackageImports: ['lucide-react', '@neondatabase/serverless']
+  },
+  turbopack:{
+    
   }
 };
 
